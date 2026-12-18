@@ -34,7 +34,7 @@ class ImageStore(private val context: Context) {
     /** Copies a picked image into private storage, downscaled to a reasonable avatar size. */
     suspend fun importAvatar(uri: Uri, maxSize: Int = 512): String? = withContext(Dispatchers.IO) {
         runCatching {
-            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
+            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@runCatching null
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
             var sample = 1
@@ -42,7 +42,7 @@ class ImageStore(private val context: Context) {
                 sample *= 2
             }
             val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-            val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return null
+            val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return@runCatching null
             val scale = maxSize.toFloat() / maxOf(decoded.width, decoded.height)
             val bitmap = if (scale < 1f) {
                 Bitmap.createScaledBitmap(
@@ -61,7 +61,7 @@ class ImageStore(private val context: Context) {
     /** Copies a picked image as an avatar without cropping (keeps original bytes if decodable). */
     suspend fun saveAvatarBytes(bytes: ByteArray): String? = withContext(Dispatchers.IO) {
         runCatching {
-            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@runCatching null
             val file = File(avatarsDir, "avatar_${System.currentTimeMillis()}.png")
             FileOutputStream(file).use { out -> bitmap.compress(Bitmap.CompressFormat.PNG, 100, out) }
             file.absolutePath
