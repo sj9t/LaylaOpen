@@ -138,13 +138,13 @@ class WordPieceTokenizer(vocab: Map<String, Int>, private val maxLength: Int = 2
     }
 
     companion object {
-        fun load(vocabText: String): WordPieceTokenizer {
+        fun load(vocabText: String, maxLength: Int = 256): WordPieceTokenizer {
             val map = HashMap<String, Int>(32000)
             vocabText.lineSequence().forEachIndexed { index, line ->
                 val token = line.trimEnd('\r', '\n').substringBefore(' ')
                 if (token.isNotEmpty()) map[token] = index
             }
-            return WordPieceTokenizer(map)
+            return WordPieceTokenizer(map, maxLength)
         }
     }
 }

@@ -32,7 +32,7 @@ class AudioUtilsTest {
 
     @Test
     fun pcmFloatConversionRoundTrips() {
-        val pcm = byteArrayOf(0x00, 0x00, 0xFF, 0x7F, 0x00, 0x80)
+        val pcm = byteArrayOf(0x00, 0x00, 0xFF.toByte(), 0x7F, 0x00, 0x80.toByte())
         val floats = AudioUtils.pcm16ToFloat(pcm)
         assertEquals(3, floats.size)
         assertEquals(0f, floats[0], 1e-6f)
