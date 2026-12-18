@@ -1,0 +1,18 @@
+*.iml
+.gradle/
+/local.properties
+/.idea/
+.DS_Store
+/build
+/captures
+.externalNativeBuild
+.cxx/
+/app/build
+/sdengine/build
+/work/
+**/local.properties
+*.apk
+*.aab
+
+# CI-provided native AAR
+/app/libs/
