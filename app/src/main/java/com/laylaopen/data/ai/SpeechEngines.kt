@@ -207,6 +207,8 @@ class AudioRecorder {
 /** Lightweight wrapper around the platform TextToSpeech engine. */
 class AndroidTtsEngine(context: Context) {
 
+    private val appContext = context.applicationContext
+
     private val ready = MutableStateFlow(false)
     val isReady: StateFlow<Boolean> = ready.asStateFlow()
 
@@ -220,7 +222,7 @@ class AndroidTtsEngine(context: Context) {
     private fun ensureTts(): TextToSpeech? {
         tts?.let { return it }
         val engine = runCatching {
-            TextToSpeech(context.applicationContext) { status ->
+            TextToSpeech(appContext) { status ->
                 if (status == TextToSpeech.SUCCESS) ready.value = true
             }
         }.getOrNull() ?: return null
