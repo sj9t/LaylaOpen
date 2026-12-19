@@ -111,7 +111,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 block()
             } catch (c: CancellationException) {
                 throw c
-            } catch (t: Exception) {
+            } catch (t: Throwable) {
                 _snackbar.value = "Error: ${t.message ?: "unexpected error"}"
             }
         }

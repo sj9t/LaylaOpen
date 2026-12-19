@@ -35,3 +35,17 @@
 # Sherpa-ONNX JNI classes are looked up by name from native code.
 -keep class com.k2fsa.sherpa.onnx.** { *; }
 -dontwarn com.k2fsa.sherpa.onnx.**
+
+# Coil uses reflection for image loaders and factories.
+-keep class coil.** { *; }
+-dontwarn coil.**
+
+# OkHttp uses reflection for some platform features.
+-dontwarn okhttp3.internal.platform.**
+-dontwarn okio.**
+
+# Datastore preferences are accessed via reflection by the data store delegate.
+-keep class androidx.datastore.preferences.** { *; }
+
+# Kotlin reflection for serialization and coroutines.
+-keepnames class kotlinx.serialization.** { *; }

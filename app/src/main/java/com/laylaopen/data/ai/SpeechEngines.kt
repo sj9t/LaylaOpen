@@ -247,6 +247,7 @@ class AndroidTtsEngine(context: Context) {
     fun speak(text: String, locale: Locale = Locale.getDefault()) {
         val clean = sanitizeForSpeech(text)
         if (clean.isBlank()) return
+        if (!ready.value) return
         val engine = ensureTts() ?: return
         runCatching {
             val result = engine.setLanguage(locale)

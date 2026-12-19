@@ -56,9 +56,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp app/build/outputs/apk/release/app-release.apk LaylaOpen-v1.0.1-release.apk
-          gh release create v1.0.1 LaylaOpen-v1.0.1-release.apk \
-            --title "Layla Open v1.0.1" \
-            --notes "Stability release: fixes native backend loading on device, lazy-loads native engines, improves download cancellation/validation, character deletion cleanup, image request races and general crash resilience." \
+          cp app/build/outputs/apk/release/app-release.apk LaylaOpen-v1.0.2-release.apk
+          gh release create v1.0.2 LaylaOpen-v1.0.2-release.apk \
+            --title "Layla Open v1.0.2" \
+            --notes "Crash fix: native libs are now extracted to disk so llama.cpp can load its CPU backends (fixes startup crash on device). All uncaught coroutine errors are caught and shown as snackbar instead of crashing, TTS speaks only when ready, and ProGuard rules added for Coil, OkHttp and Datastore." \
             --target "${{ github.sha }}" || \
-          gh release upload v1.0.1 LaylaOpen-v1.0.1-release.apk --clobber
+          gh release upload v1.0.2 LaylaOpen-v1.0.2-release.apk --clobber
