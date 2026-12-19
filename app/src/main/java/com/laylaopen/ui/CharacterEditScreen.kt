@@ -97,6 +97,27 @@ fun CharacterEditScreen(vm: MainViewModel, characterId: Long, navController: Nav
         }
     }
 
+    fun buildCard(): CharacterCardV2 {
+        val base = originalCard ?: CharacterCardV2()
+        val tagList = tags.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        return base.copy(
+            spec = "chara_card_v2",
+            specVersion = "2.0",
+            data = base.data.copy(
+                name = name.trim().ifBlank { "Unnamed" },
+                description = description.trim(),
+                personality = personality.trim(),
+                scenario = scenario.trim(),
+                firstMes = firstMes.trim(),
+                mesExample = mesExample.trim(),
+                systemPrompt = systemPrompt.trim(),
+                postHistoryInstructions = postHistory.trim(),
+                creatorNotes = creatorNotes.trim(),
+                tags = tagList
+            )
+        )
+    }
+
     val avatarLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -135,27 +156,6 @@ fun CharacterEditScreen(vm: MainViewModel, characterId: Long, navController: Nav
                 }.onFailure { vm.showMessage("Export failed: ${it.message}") }
             }
         }
-    }
-
-    fun buildCard(): CharacterCardV2 {
-        val base = originalCard ?: CharacterCardV2()
-        val tagList = tags.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-        return base.copy(
-            spec = "chara_card_v2",
-            specVersion = "2.0",
-            data = base.data.copy(
-                name = name.trim().ifBlank { "Unnamed" },
-                description = description.trim(),
-                personality = personality.trim(),
-                scenario = scenario.trim(),
-                firstMes = firstMes.trim(),
-                mesExample = mesExample.trim(),
-                systemPrompt = systemPrompt.trim(),
-                postHistoryInstructions = postHistory.trim(),
-                creatorNotes = creatorNotes.trim(),
-                tags = tagList
-            )
-        )
     }
 
     fun save() {
