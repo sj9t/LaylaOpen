@@ -386,12 +386,17 @@ Java_com_laylaopen_data_ai_LlamaBridge_nativeStart(
         return 2;
     }
 
-    const int limit = static_cast<int>(max_tokens) > 0 ? static_cast<int>(max_tokens) : 256;
-    const int max_prompt_tokens = std::max(64, g_n_ctx - limit - 8);
+    int limit = max_tokens > 0 ? static_cast<int>(max_tokens) : 256;
+    // Leave room for the prompt plus generation inside the KV cache. Without this clamp a
+    // large max_tokens setting can push decoding past n_ctx and abort inside llama.cpp.
+    int max_prompt_tokens = g_n_ctx - limit - 8;
+    if (max_prompt_tokens < 32) max_prompt_tokens = std::max(16, g_n_ctx - 16);
     if (static_cast<int>(tokens.size()) > max_prompt_tokens) {
         // Safety truncation from the left, keeping the newest tokens.
         tokens.erase(tokens.begin(), tokens.begin() + (static_cast<int>(tokens.size()) - max_prompt_tokens));
     }
+    const int available = g_n_ctx - static_cast<int>(tokens.size()) - 1;
+    limit = std::min(limit, std::max(1, available));
 
     llama_memory_clear(llama_get_memory(g_ctx), true);
 

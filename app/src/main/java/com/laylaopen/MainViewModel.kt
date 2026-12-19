@@ -23,6 +23,7 @@ import com.laylaopen.domain.model.ModelCatalog
 import com.laylaopen.domain.model.ModelKind
 import com.laylaopen.domain.util.PromptBuilder
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -61,7 +62,7 @@ data class ChatUiState(
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
-    val container = AppContainer(application)
+    val container: AppContainer = (application as? LaylaApp)?.container ?: AppContainer(application)
     private val db = container.database
     private val repo = container.characterRepository
     private val settingsRepo = container.settingsRepository
@@ -100,9 +101,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var imageJob: Job? = null
     private var downloadJob: Job? = null
     private var localImportJob: Job? = null
+    private var memoryUpdateJob: Job? = null
+    private var imageRequestInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** Launches app work with a last-resort handler so an unexpected error never kills the process. */
+    private fun launchSafe(block: suspend CoroutineScope.() -> Unit): Job =
+        viewModelScope.launch {
+            try {
+                block()
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Exception) {
+                _snackbar.value = "Error: ${t.message ?: "unexpected error"}"
+            }
+        }
 
     init {
-        viewModelScope.launch {
+        launchSafe {
             repo.seedIfNeeded()
             container.modelRepository.refresh()
         }
@@ -140,6 +155,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     suspend fun exportCharacterPng(id: Long): ByteArray? =
         repo.getCharacter(id)?.let { repo.exportCardPng(it) }
+
+    /** Exports the card currently being edited (including unsaved changes). */
+    suspend fun exportCharacterCard(card: CharacterCardV2, avatarPath: String?, asPng: Boolean): ByteArray =
+        if (asPng) repo.exportCardPng(card, avatarPath) else repo.exportCardJson(card)
 
     suspend fun deleteCharacter(id: Long) = repo.deleteCharacter(id)
 
@@ -199,7 +218,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // ------------------------------------------------------------------ models
 
     fun refreshModels() {
-        viewModelScope.launch { container.modelRepository.refresh() }
+        launchSafe { container.modelRepository.refresh() }
     }
 
     fun startDownload(modelId: String) {
@@ -208,7 +227,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _snackbar.value = "Another download is already running"
             return
         }
-        downloadJob = viewModelScope.launch {
+        downloadJob = launchSafe {
             try {
                 container.modelRepository.download(model)
                 onModelInstalled(model)
@@ -227,11 +246,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteModel(modelId: String) {
         val model = ModelCatalog.models.firstOrNull { it.id == modelId } ?: return
-        if (downloadJob?.isActive == true) {
-            _snackbar.value = "Wait for the current download to finish or cancel it first"
+        if (downloadJob?.isActive == true || localImportJob?.isActive == true) {
+            _snackbar.value = "Wait for the current download/import to finish or cancel it first"
             return
         }
-        viewModelScope.launch {
+        launchSafe {
             try {
                 container.modelRepository.delete(model)
                 onModelInstalled(model)
@@ -247,7 +266,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _snackbar.value = "Another download is already running"
             return
         }
-        localImportJob = viewModelScope.launch {
+        localImportJob = launchSafe {
             _importBusy.value = true
             try {
                 container.modelRepository.importLocal(uri, kind) { _, _ -> }
@@ -274,12 +293,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun onModelInstalled(model: CatalogModel) {
         when (model.kind) {
-            ModelKind.LLM -> viewModelScope.launch {
+            ModelKind.LLM -> launchSafe {
                 container.llamaEngine.unload()
                 _chat.update { it.copy(modelReady = false) }
             }
             ModelKind.SD -> container.imageGenerator.reset()
-            ModelKind.EMBEDDING -> viewModelScope.launch { container.embeddingEngine.release() }
+            ModelKind.EMBEDDING -> launchSafe { container.embeddingEngine.release() }
             ModelKind.STT -> container.sttEngine.release()
         }
     }
@@ -309,10 +328,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (_chat.value.characterId == characterId && _chat.value.sessionId != null) return
         stopChatJobs()
         _chat.value = ChatUiState(characterId = characterId)
-        chatSetupJob = viewModelScope.launch {
+        chatSetupJob = launchSafe {
             val character = repo.getCharacter(characterId) ?: run {
                 _chat.update { it.copy(error = "Character not found") }
-                return@launch
+                return@launchSafe
             }
             val persona = repo.ensureDefaultPersona()
             val sessionId = repo.ensureSession(character, persona.name)
@@ -333,7 +352,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun closeChat() {
+    fun closeChat(characterId: Long? = null) {
+        if (characterId != null && characterId != _chat.value.characterId) return
         val state = _chat.value
         if (state.isGenerating) engine.cancel()
         if (state.isGeneratingImage) container.imageGenerator.cancel()
@@ -347,11 +367,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         chatSetupJob?.cancel()
         messagesJob?.cancel()
         memoryListJob?.cancel()
+        generationJob?.cancel()
+        memoryUpdateJob?.cancel()
+        imageJob?.cancel()
     }
 
     private fun observeSession(sessionId: Long) {
         messagesJob?.cancel()
-        messagesJob = viewModelScope.launch {
+        messagesJob = launchSafe {
             db.messageDao().observeForSession(sessionId).collect { list ->
                 _chat.update { if (it.sessionId == sessionId) it.copy(messages = list) else it }
             }
@@ -360,7 +383,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun observeMemoryCount(characterId: Long) {
         memoryListJob?.cancel()
-        memoryListJob = viewModelScope.launch {
+        memoryListJob = launchSafe {
             db.memoryDao().observeForCharacter(characterId).collect { list ->
                 _chat.update { if (it.characterId == characterId) it.copy(memoryCount = list.size) else it }
             }
@@ -390,8 +413,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (c.isRecording) container.audioRecorder.cancel()
         messagesJob?.cancel()
         memoryListJob?.cancel()
-        viewModelScope.launch {
-            val character = repo.getCharacter(characterId) ?: return@launch
+        launchSafe {
+            val character = repo.getCharacter(characterId) ?: return@launchSafe
             val persona = repo.ensureDefaultPersona()
             val sessionId = repo.createSession(character, persona.name)
             _chat.value = ChatUiState(
@@ -428,13 +451,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        if (settings.value.llmModelPath.isBlank()) {
-            _snackbar.value = "No language model selected. Download one in the Models tab."
-            return
-        }
-
+        memoryUpdateJob?.cancel()
         _chat.update { it.copy(isGenerating = true, streamingText = "", error = null, modelLoading = true) }
-        generationJob = viewModelScope.launch {
+        generationJob = launchSafe {
             try {
                 db.messageDao().insert(
                     MessageEntity(sessionId = sessionId, role = MessageRole.USER, content = text)
@@ -468,19 +487,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val c = _chat.value
         val sessionId = c.sessionId ?: return
         if (c.isGenerating || c.isGeneratingImage || c.isTranscribing) return
-        if (settings.value.llmModelPath.isBlank()) {
-            _snackbar.value = "No language model selected. Download one in the Models tab."
-            return
-        }
+        memoryUpdateJob?.cancel()
         _chat.update { it.copy(isGenerating = true, streamingText = "", error = null, modelLoading = true) }
-        generationJob = viewModelScope.launch {
+        generationJob = launchSafe {
             try {
                 val messages = db.messageDao().getForSession(sessionId)
                 val lastUser = messages.lastOrNull { it.role == MessageRole.USER } ?: run {
                     _chat.update {
                         if (it.sessionId == sessionId) it.copy(isGenerating = false, modelLoading = false, error = "Send a message first.") else it
                     }
-                    return@launch
+                    return@launchSafe
                 }
                 db.messageDao().deleteAfter(sessionId, lastUser.id)
                 runAssistantReply(sessionId, c.characterId)
@@ -501,7 +517,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun launchReply(sessionId: Long, characterId: Long) {
         _chat.update { it.copy(isGenerating = true, streamingText = "", error = null, modelLoading = true) }
-        generationJob = viewModelScope.launch {
+        generationJob = launchSafe {
             try {
                 runAssistantReply(sessionId, characterId)
             } catch (ce: CancellationException) {
@@ -638,14 +654,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun launchMemoryUpdate(characterId: Long, sessionId: Long, s: AppSettings) {
-        viewModelScope.launch {
+        memoryUpdateJob?.cancel()
+        memoryUpdateJob = launchSafe {
             try {
-                val character = repo.getCharacter(characterId) ?: return@launch
+                val character = repo.getCharacter(characterId) ?: return@launchSafe
                 val all = db.messageDao().getForSession(sessionId)
                 val existing = container.memoryRepository.getMemories(characterId)
                 val lastCovered = existing.maxOfOrNull { it.coveredUpToTimestamp } ?: 0L
                 val pending = all.filter { it.timestamp > lastCovered && it.content.isNotBlank() }
-                if (pending.size < s.memoryEvery.coerceAtLeast(2)) return@launch
+                if (pending.size < s.memoryEvery.coerceAtLeast(2)) return@launchSafe
                 if (_chat.value.sessionId == sessionId) _chat.update { it.copy(isUpdatingMemory = true) }
                 val saved = container.memoryRepository.summarizeAndStore(
                     characterId = character.id,
@@ -671,23 +688,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val sessionId = c.sessionId ?: return
         val characterId = c.characterId
         if (c.isUpdatingMemory || c.isGenerating) return
-        viewModelScope.launch {
+        launchSafe {
             _chat.update { if (it.sessionId == sessionId) it.copy(isUpdatingMemory = true) else it }
             try {
                 val s = settingsRepo.settings.first()
                 if (s.llmModelPath.isBlank()) {
                     _snackbar.value = "No language model selected"
-                    return@launch
+                    return@launchSafe
                 }
                 val loadErr = engine.ensureModel(s.llmModelPath, s.contextSize, s.threads)
                 if (loadErr != null) {
                     _snackbar.value = loadErr
-                    return@launch
+                    return@launchSafe
                 }
                 val all = db.messageDao().getForSession(sessionId)
                 if (all.size < 2) {
                     _snackbar.value = "Chat a little more before creating a memory"
-                    return@launch
+                    return@launchSafe
                 }
                 val existing = container.memoryRepository.getMemories(characterId)
                 val saved = container.memoryRepository.summarizeAndStore(
@@ -711,11 +728,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         container.memoryRepository.observeMemories(characterId)
 
     fun deleteMemory(id: Long) {
-        viewModelScope.launch { container.memoryRepository.deleteMemory(id) }
+        launchSafe { container.memoryRepository.deleteMemory(id) }
     }
 
     fun clearMemories(characterId: Long) {
-        viewModelScope.launch {
+        launchSafe {
             container.memoryRepository.clearMemories(characterId)
             _snackbar.value = "Memories cleared"
         }
@@ -745,10 +762,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     suspend fun deleteMessage(messageId: Long) {
         val c = _chat.value
+        val sessionId = c.sessionId ?: return
         if (c.isGenerating) {
             _snackbar.value = "Wait for the current reply to finish"
             return
         }
+        val message = db.messageDao().getById(messageId) ?: return
+        if (message.sessionId != sessionId) return
         db.messageDao().deleteById(messageId)
     }
 
@@ -769,10 +789,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _snackbar.value = "Speech recognition model not installed. Download Whisper tiny.en in the Models tab."
             return
         }
-        container.audioRecorder.start()
-        val err = container.audioRecorder.lastError
-        if (err != null) {
-            _snackbar.value = err
+        if (!container.audioRecorder.start()) {
+            _snackbar.value = container.audioRecorder.lastError ?: "Unable to open microphone"
             return
         }
         _chat.update { it.copy(isRecording = true) }
@@ -782,17 +800,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val c = _chat.value
         if (!c.isRecording) return
         _chat.update { it.copy(isRecording = false, isTranscribing = true) }
-        viewModelScope.launch {
+        launchSafe {
             try {
                 val samples = withContext(Dispatchers.Default) { container.audioRecorder.stop() }
                 if (samples.size < 1600) {
                     _snackbar.value = "Recording too short"
-                    return@launch
+                    return@launchSafe
                 }
                 val s = settingsRepo.settings.first()
                 if (s.sttDir.isBlank()) {
                     _snackbar.value = "Speech recognition model not installed"
-                    return@launch
+                    return@launchSafe
                 }
                 val text = container.sttEngine.transcribe(samples, AudioRecorder.SAMPLE_RATE, s.sttDir)
                 if (text.isBlank()) _snackbar.value = "Couldn't make out any speech"
@@ -808,28 +826,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // ------------------------------------------------------------------ image generation
 
     private fun submitImagine(sessionId: Long, characterId: Long, prompt: String) {
-        if (imageJob?.isActive == true) {
+        if (!imageRequestInFlight.compareAndSet(false, true)) {
             _snackbar.value = "An image is already being generated"
             return
         }
-        viewModelScope.launch {
-            val s = settingsRepo.settings.first()
-            if (s.sdModelPath.isBlank()) {
-                _snackbar.value = "No image model installed. Download Stable Diffusion 1.5 in the Models tab."
-                return@launch
-            }
-            val character = repo.getCharacter(characterId) ?: return@launch
-            val fullPrompt = if (character.imageGenEnabled && character.imagePromptPrefix.isNotBlank()) {
-                "${character.imagePromptPrefix.trim()}, $prompt"
-            } else prompt
-            db.messageDao().insert(
-                MessageEntity(sessionId = sessionId, role = MessageRole.USER, content = "/imagine $prompt")
-            )
-            repo.touchSession(sessionId)
-            _chat.update {
-                if (it.sessionId == sessionId) it.copy(isGeneratingImage = true, imageProgress = 0, error = null) else it
-            }
-            imageJob = launch {
+        _chat.update {
+            if (it.sessionId == sessionId) it.copy(isGeneratingImage = true, imageProgress = 0, error = null) else it
+        }
+        imageJob = launchSafe {
+            try {
+                val s = settingsRepo.settings.first()
+                if (s.sdModelPath.isBlank()) {
+                    _snackbar.value = "No image model installed. Download Stable Diffusion 1.5 in the Models tab."
+                    return@launchSafe
+                }
+                val character = repo.getCharacter(characterId) ?: return@launchSafe
+                val fullPrompt = if (character.imageGenEnabled && character.imagePromptPrefix.isNotBlank()) {
+                    "${character.imagePromptPrefix.trim()}, $prompt"
+                } else prompt
+                db.messageDao().insert(
+                    MessageEntity(sessionId = sessionId, role = MessageRole.USER, content = "/imagine $prompt")
+                )
+                repo.touchSession(sessionId)
+
                 val poller = launch {
                     while (isActive) {
                         val p = container.imageGenerator.progress.value
@@ -858,9 +877,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     repo.touchSession(sessionId)
                 } catch (t: Throwable) {
                     val message = t.message ?: "Image generation failed"
-                    if (t is CancellationException) {
-                        _snackbar.value = "Image generation cancelled"
-                    } else if (message.contains("cancel", ignoreCase = true)) {
+                    if (t is CancellationException || message.contains("cancel", ignoreCase = true)) {
                         _snackbar.value = "Image generation cancelled"
                     } else {
                         _chat.update {
@@ -869,9 +886,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 } finally {
                     poller.cancel()
-                    _chat.update {
-                        if (it.sessionId == sessionId) it.copy(isGeneratingImage = false, imageProgress = 0) else it
-                    }
+                }
+            } finally {
+                imageRequestInFlight.set(false)
+                _chat.update {
+                    if (it.sessionId == sessionId) it.copy(isGeneratingImage = false, imageProgress = 0) else it
                 }
             }
         }
@@ -885,7 +904,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         super.onCleared()
         runCatching { container.ttsEngine.shutdown() }
         container.sttEngine.release()
+        container.audioRecorder.cancel()
         engine.cancel()
+        container.imageGenerator.cancel()
+        // Release native model memory off the main thread; the container itself is a process
+        // singleton so subsequent ViewModels can safely reload whatever they need.
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default +
+            kotlinx.coroutines.SupervisorJob()).launch {
+            runCatching { engine.unload() }
+            runCatching { container.embeddingEngine.release() }
+            runCatching { container.imageGenerator.unload() }
+        }
     }
 
     companion object {

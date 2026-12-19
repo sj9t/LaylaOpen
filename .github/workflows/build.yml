@@ -56,9 +56,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp app/build/outputs/apk/release/app-release.apk LaylaOpen-v1.0.0-release.apk
-          gh release create v1.0.0 LaylaOpen-v1.0.0-release.apk \
-            --title "Layla Open v1.0.0" \
-            --notes "First public clean-room release of Layla Open: local GGUF character chat (llama.cpp), TavernAI V2 character cards (PNG/JSON import & export), long-term memory with optional ONNX embeddings, Sherpa-ONNX Whisper speech-to-text, Android TTS, and on-device Stable Diffusion 1.5 image generation via /imagine." \
+          cp app/build/outputs/apk/release/app-release.apk LaylaOpen-v1.0.1-release.apk
+          gh release create v1.0.1 LaylaOpen-v1.0.1-release.apk \
+            --title "Layla Open v1.0.1" \
+            --notes "Stability release: fixes native backend loading on device, lazy-loads native engines, improves download cancellation/validation, character deletion cleanup, image request races and general crash resilience." \
             --target "${{ github.sha }}" || \
-          gh release upload v1.0.0 LaylaOpen-v1.0.0-release.apk --clobber
+          gh release upload v1.0.1 LaylaOpen-v1.0.1-release.apk --clobber

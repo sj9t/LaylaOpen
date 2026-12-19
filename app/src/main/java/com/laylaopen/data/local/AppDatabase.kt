@@ -25,8 +25,9 @@ abstract class AppDatabase : RoomDatabase() {
 
     companion object {
         fun create(context: Context): AppDatabase =
+            // Never silently wipe user chats on an upgrade. Future schema changes must come with
+            // explicit Migration objects; version 1 is the initial, stable schema.
             Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "laylaopen.db")
-                .fallbackToDestructiveMigration()
                 .build()
     }
 }

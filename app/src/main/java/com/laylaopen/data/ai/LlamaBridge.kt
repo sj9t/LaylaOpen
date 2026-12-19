@@ -11,6 +11,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 object LlamaBridge {
 
     private val loaded = AtomicBoolean(false)
+    private val initialized = AtomicBoolean(false)
 
     @Volatile
     var loadError: String? = null
@@ -31,9 +32,25 @@ object LlamaBridge {
         }
     }
 
-    /** Loads ggml's dynamically loaded CPU backends from the app's native library directory. */
+    /**
+     * Loads ggml's dynamically loaded CPU backends from the app's native library directory.
+     * Safe to call repeatedly; only the first call touches native code.
+     */
     fun init(nativeLibDir: String) {
-        if (ensureLoaded()) nativeInit(nativeLibDir)
+        if (!ensureLoaded() || initialized.get()) return
+        synchronized(this) {
+            if (initialized.get()) return
+            runCatching { nativeInit(nativeLibDir) }
+                .onFailure { loadError = it.message ?: "Native runtime initialization failed" }
+            initialized.set(true)
+        }
+    }
+
+    /** Loads the native runtime and initialises backends, returning null on success. */
+    fun ensureInitialized(nativeLibDir: String): String? {
+        if (!ensureLoaded()) return loadError ?: "Native library unavailable"
+        init(nativeLibDir)
+        return null
     }
 
     /** Loads a GGUF model and returns 0 on success. Replaces any previously loaded model. */

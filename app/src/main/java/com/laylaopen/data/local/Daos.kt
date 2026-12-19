@@ -43,6 +43,12 @@ interface SessionDao {
     @Query("SELECT * FROM sessions WHERE characterId = :characterId ORDER BY updatedAt DESC LIMIT 1")
     suspend fun latestForCharacter(characterId: Long): SessionEntity?
 
+    @Query("SELECT id FROM sessions WHERE characterId = :characterId")
+    suspend fun idsForCharacter(characterId: Long): List<Long>
+
+    @Query("DELETE FROM sessions WHERE characterId = :characterId")
+    suspend fun deleteForCharacter(characterId: Long)
+
     @Query("SELECT * FROM sessions ORDER BY updatedAt DESC")
     fun observeAll(): Flow<List<SessionEntity>>
 
@@ -144,4 +150,7 @@ interface MemoryDao {
 
     @Query("DELETE FROM memories WHERE characterId = :characterId")
     suspend fun deleteForCharacter(characterId: Long)
+
+    @Query("SELECT COUNT(*) FROM memories WHERE characterId = :characterId")
+    suspend fun countForCharacter(characterId: Long): Int
 }

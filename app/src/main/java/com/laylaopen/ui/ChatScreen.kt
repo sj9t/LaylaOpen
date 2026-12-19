@@ -108,7 +108,7 @@ fun ChatScreen(vm: MainViewModel, characterId: Long, navController: NavControlle
 
     LaunchedEffect(characterId) { vm.openChat(characterId) }
     DisposableEffect(characterId) {
-        onDispose { vm.closeChat() }
+        onDispose { vm.closeChat(characterId) }
     }
     LaunchedEffect(dictation) {
         val d = dictation
@@ -129,7 +129,10 @@ fun ChatScreen(vm: MainViewModel, characterId: Long, navController: NavControlle
     val messageCount = chat.messages.size
     LaunchedEffect(messageCount, chat.streamingText.length, chat.isGenerating, chat.isGeneratingImage) {
         val total = messageCount + if (showStreaming) 1 else 0
-        if (total > 0) listState.scrollToItem(total - 1)
+        val target = total - 1
+        if (target in 0 until listState.layoutInfo.totalItemsCount) {
+            listState.scrollToItem(target)
+        }
     }
 
     fun onMicClick() {
@@ -245,16 +248,13 @@ fun ChatScreen(vm: MainViewModel, characterId: Long, navController: NavControlle
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    text = "Generating image... ${chat.imageProgress}%",
+                                    text = "Generating image...",
                                     style = MaterialTheme.typography.labelMedium,
                                     modifier = Modifier.weight(1f)
                                 )
                                 TextButton(onClick = { vm.stopImageGeneration() }) { Text("Cancel") }
                             }
-                            LinearProgressIndicator(
-                                progress = { (chat.imageProgress.coerceIn(0, 100)) / 100f },
-                                modifier = Modifier.fillMaxWidth()
-                            )
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                         }
                     }
                     Row(

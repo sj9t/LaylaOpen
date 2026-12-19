@@ -59,9 +59,27 @@ class ImageStore(private val context: Context) {
     }
 
     /** Copies a picked image as an avatar without cropping (keeps original bytes if decodable). */
-    suspend fun saveAvatarBytes(bytes: ByteArray): String? = withContext(Dispatchers.IO) {
+    suspend fun saveAvatarBytes(bytes: ByteArray, maxSize: Int = 512): String? = withContext(Dispatchers.IO) {
         runCatching {
-            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@runCatching null
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            var sample = 1
+            while (bounds.outWidth / sample > maxSize * 2 || bounds.outHeight / sample > maxSize * 2) {
+                sample *= 2
+            }
+            val decoded = BitmapFactory.decodeByteArray(
+                bytes, 0, bytes.size,
+                BitmapFactory.Options().apply { inSampleSize = sample }
+            ) ?: return@runCatching null
+            val scale = maxSize.toFloat() / maxOf(decoded.width, decoded.height)
+            val bitmap = if (scale < 1f) {
+                Bitmap.createScaledBitmap(
+                    decoded,
+                    (decoded.width * scale).toInt().coerceAtLeast(1),
+                    (decoded.height * scale).toInt().coerceAtLeast(1),
+                    true
+                )
+            } else decoded
             val file = File(avatarsDir, "avatar_${System.currentTimeMillis()}.png")
             FileOutputStream(file).use { out -> bitmap.compress(Bitmap.CompressFormat.PNG, 100, out) }
             file.absolutePath

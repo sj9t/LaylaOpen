@@ -25,9 +25,11 @@ class AppContainer(context: Context) {
 
     val characterRepository = CharacterRepository(
         context = appContext,
+        database = database,
         characterDao = database.characterDao(),
         sessionDao = database.sessionDao(),
         messageDao = database.messageDao(),
+        memoryDao = database.memoryDao(),
         personaDao = database.personaDao(),
         imageStore = imageStore
     )

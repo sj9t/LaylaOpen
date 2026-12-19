@@ -1,15 +1,16 @@
 package com.laylaopen
 
 import android.app.Application
-import com.laylaopen.data.ai.LlamaBridge
 
-/** Application entry point: warms up the native llama.cpp runtime and its dynamic CPU backends. */
+/**
+ * Application entry point and process-level dependency holder.
+ *
+ * Native runtimes are deliberately loaded lazily by the engines that need them (on a background
+ * thread) instead of during Application.onCreate. This keeps process startup fast and ensures a
+ * broken/unsupported native library can never take down the whole app before its UI is shown.
+ * Sharing one [AppContainer] avoids duplicate databases, TTS engines and native model instances.
+ */
 class LaylaApp : Application() {
 
-    override fun onCreate() {
-        super.onCreate()
-        if (LlamaBridge.ensureLoaded()) {
-            runCatching { LlamaBridge.init(applicationInfo.nativeLibraryDir) }
-        }
-    }
+    val container: AppContainer by lazy { AppContainer(this) }
 }

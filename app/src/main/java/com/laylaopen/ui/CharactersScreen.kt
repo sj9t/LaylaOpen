@@ -192,8 +192,9 @@ fun CharactersScreen(vm: MainViewModel, navController: NavController) {
                 TextButton(onClick = {
                     deleteTarget = null
                     scope.launch {
-                        vm.deleteCharacter(target.id)
-                        vm.showMessage("Character deleted")
+                        runCatching { vm.deleteCharacter(target.id) }
+                            .onSuccess { vm.showMessage("Character deleted") }
+                            .onFailure { vm.showMessage("Could not delete character: ${it.message}") }
                     }
                 }) {
                     Text("Delete", color = MaterialTheme.colorScheme.error)

@@ -101,6 +101,19 @@ class CharacterCardCodecTest {
         }
     }
 
+    @Test
+    fun malformedItxtChunkIsIgnoredSafely() {
+        val brokenItxt = chunk("iTXt", "chara\u0000\u0000\u0000en\u0000".toByteArray(Charsets.ISO_8859_1))
+        val png = fakePng().let { original ->
+            val out = ByteArrayOutputStream()
+            out.write(original, 0, original.size - 12)
+            out.write(brokenItxt)
+            out.write(original, original.size - 12, 12)
+            out.toByteArray()
+        }
+        assertNull(CharacterCardCodec.readFromPng(png))
+    }
+
     private fun fakePng(): ByteArray {
         val out = ByteArrayOutputStream()
         out.write(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A))

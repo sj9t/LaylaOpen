@@ -70,7 +70,6 @@ fun CharacterEditScreen(vm: MainViewModel, characterId: Long, navController: Nav
     var voiceEnabled by remember { mutableStateOf(true) }
     var imageGenEnabled by remember { mutableStateOf(false) }
     var imagePromptPrefix by remember { mutableStateOf("") }
-    var pendingExportPng by remember { mutableStateOf(false) }
 
     LaunchedEffect(characterId) {
         if (!isNew) {
@@ -111,13 +110,13 @@ fun CharacterEditScreen(vm: MainViewModel, characterId: Long, navController: Nav
     ) { uri ->
         if (uri != null) {
             scope.launch {
-                val bytes = vm.exportCharacterJson(characterId)
-                if (bytes != null) {
+                val bytes = runCatching { vm.exportCharacterCard(buildCard(), avatarPath, false) }
+                bytes.onSuccess { data ->
                     runCatching {
-                        context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                        context.contentResolver.openOutputStream(uri)?.use { it.write(data) }
                     }.onSuccess { vm.showMessage("Character card JSON exported") }
                         .onFailure { vm.showMessage("Export failed: ${it.message}") }
-                }
+                }.onFailure { vm.showMessage("Export failed: ${it.message}") }
             }
         }
     }
@@ -127,15 +126,36 @@ fun CharacterEditScreen(vm: MainViewModel, characterId: Long, navController: Nav
     ) { uri ->
         if (uri != null) {
             scope.launch {
-                val bytes = vm.exportCharacterPng(characterId)
-                if (bytes != null) {
+                val bytes = runCatching { vm.exportCharacterCard(buildCard(), avatarPath, true) }
+                bytes.onSuccess { data ->
                     runCatching {
-                        context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                        context.contentResolver.openOutputStream(uri)?.use { it.write(data) }
                     }.onSuccess { vm.showMessage("Character card PNG exported") }
                         .onFailure { vm.showMessage("Export failed: ${it.message}") }
-                }
+                }.onFailure { vm.showMessage("Export failed: ${it.message}") }
             }
         }
+    }
+
+    fun buildCard(): CharacterCardV2 {
+        val base = originalCard ?: CharacterCardV2()
+        val tagList = tags.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        return base.copy(
+            spec = "chara_card_v2",
+            specVersion = "2.0",
+            data = base.data.copy(
+                name = name.trim().ifBlank { "Unnamed" },
+                description = description.trim(),
+                personality = personality.trim(),
+                scenario = scenario.trim(),
+                firstMes = firstMes.trim(),
+                mesExample = mesExample.trim(),
+                systemPrompt = systemPrompt.trim(),
+                postHistoryInstructions = postHistory.trim(),
+                creatorNotes = creatorNotes.trim(),
+                tags = tagList
+            )
+        )
     }
 
     fun save() {
@@ -144,32 +164,24 @@ fun CharacterEditScreen(vm: MainViewModel, characterId: Long, navController: Nav
             vm.showMessage("Please give the character a name")
             return
         }
-        val base = originalCard ?: CharacterCardV2()
-        val tagList = tags.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-        val data = base.data.copy(
-            name = name.trim(),
-            description = description.trim(),
-            personality = personality.trim(),
-            scenario = scenario.trim(),
-            firstMes = firstMes.trim(),
-            mesExample = mesExample.trim(),
-            systemPrompt = systemPrompt.trim(),
-            postHistoryInstructions = postHistory.trim(),
-            creatorNotes = creatorNotes.trim(),
-            tags = tagList
-        )
-        val card = base.copy(spec = "chara_card_v2", specVersion = "2.0", data = data)
+        val card = buildCard()
         scope.launch {
-            vm.saveCharacter(
-                id = if (isNew) null else characterId,
-                card = card,
-                avatarPath = avatarPath,
-                voiceEnabled = voiceEnabled,
-                imageGenEnabled = imageGenEnabled,
-                imagePromptPrefix = imagePromptPrefix.trim()
-            )
-            vm.showMessage("Character saved")
-            navController.popBackStack()
+            val result = runCatching {
+                vm.saveCharacter(
+                    id = if (isNew) null else characterId,
+                    card = card,
+                    avatarPath = avatarPath,
+                    voiceEnabled = voiceEnabled,
+                    imageGenEnabled = imageGenEnabled,
+                    imagePromptPrefix = imagePromptPrefix.trim()
+                )
+            }
+            if (result.isSuccess) {
+                vm.showMessage("Character saved")
+                navController.popBackStack()
+            } else {
+                vm.showMessage("Save failed: ${result.exceptionOrNull()?.message ?: "unknown error"}")
+            }
         }
     }
 
@@ -262,26 +274,24 @@ fun CharacterEditScreen(vm: MainViewModel, characterId: Long, navController: Nav
                 }
             }
 
-            if (!isNew) {
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Export card", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            OutlinedButton(
-                                onClick = { exportJsonLauncher.launch("${safeFileName(name)}.json") },
-                                modifier = Modifier.weight(1f)
-                            ) { Text("Export JSON") }
-                            OutlinedButton(
-                                onClick = { exportPngLauncher.launch("${safeFileName(name)}.png") },
-                                modifier = Modifier.weight(1f)
-                            ) { Text("Export PNG") }
-                        }
-                        Text(
-                            "PNG export embeds the card data in the image, ready for TavernAI / SillyTavern.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Export card", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedButton(
+                            onClick = { exportJsonLauncher.launch("${safeFileName(name)}.json") },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Export JSON") }
+                        OutlinedButton(
+                            onClick = { exportPngLauncher.launch("${safeFileName(name)}.png") },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Export PNG") }
                     }
+                    Text(
+                        "PNG export embeds the card data in the image, ready for TavernAI / SillyTavern.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
 

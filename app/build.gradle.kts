@@ -14,8 +14,8 @@ android {
         applicationId = "com.laylaopen"
         minSdk = 28
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.0.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -83,7 +83,10 @@ android {
 
     packaging {
         jniLibs {
-            useLegacyPackaging = false
+            // llama.cpp is built with GGML_BACKEND_DL: ggml discovers its CPU backends by
+            // scanning applicationInfo.nativeLibraryDir at runtime. Those files must therefore
+            // be extracted to disk instead of being loaded straight from the APK.
+            useLegacyPackaging = true
             excludes += listOf("**/x86/*.so", "**/armeabi-v7a/*.so", "**/x86_64/*.so")
         }
         resources {

@@ -89,4 +89,11 @@ class ImageGenerator(
     fun reset() {
         loadedPath = null
     }
+
+    /** Releases native model memory. Safe to call when no generation is running. */
+    suspend fun unload() = mutex.withLock {
+        withContext(Dispatchers.Default) { runCatching { SdEngine.unload() } }
+        loadedPath = null
+        _generating.value = false
+    }
 }

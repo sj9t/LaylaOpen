@@ -19,8 +19,10 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 
-# Room
--keep class * extends androidx.room.RoomDatabase
+# Room: the generated implementation is instantiated reflectively by RoomDatabase.
+-keep class * extends androidx.room.RoomDatabase { *; }
+-keep class **_Impl { *; }
+-keep class com.laylaopen.data.local.** { *; }
 -dontwarn io.grpc.**
 
 # OkHttp

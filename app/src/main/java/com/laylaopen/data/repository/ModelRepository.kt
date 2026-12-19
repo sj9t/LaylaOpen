@@ -8,6 +8,7 @@ import com.laylaopen.domain.model.CatalogModel
 import com.laylaopen.domain.model.ModelCatalog
 import com.laylaopen.domain.model.ModelKind
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -200,12 +201,21 @@ class ModelRepository(
         val builder = Request.Builder().url(url).header("User-Agent", "LaylaOpen/1.0 (Android; clean-room client)")
         if (existing > 0L) builder.header("Range", "bytes=$existing-")
         val call = http.newCall(builder.build())
+        // Make a cancelled coroutine interrupt a blocked connection/read immediately instead of
+        // waiting for OkHttp's 30–60s timeouts.
+        currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+            if (cause != null) call.cancel()
+        }
         call.execute().use { response ->
             if (!response.isSuccessful) {
                 if (response.code == 416) {
-                    // Already fully downloaded.
-                    onProgress(existing, existing)
-                    return existing
+                    // Already fully downloaded (or the partial file is stale).
+                    if (expectedSize > 0 && existing >= expectedSize) {
+                        onProgress(existing, existing)
+                        return existing
+                    }
+                    dest.delete()
+                    throw IllegalStateException("Download resume failed; please retry")
                 }
                 throw IllegalStateException("Download failed (HTTP ${response.code}) for $url")
             }
@@ -228,9 +238,12 @@ class ModelRepository(
                 }
                 out.flush()
                 val finalSize = dest.length()
-                if (expectedSize > 0 && total <= 0 && finalSize < expectedSize * 0.98) {
-                    // Keep the partial file so a retry can resume, but surface the problem.
-                    throw IllegalStateException("Download incomplete ($finalSize of $expectedSize bytes)")
+                if (expectedSize > 0 && finalSize < expectedSize) {
+                    // Do not publish a truncated model as "installed". Keep the partial file so a
+                    // retry can resume it, but report the problem to the user.
+                    throw IllegalStateException(
+                        "Download incomplete ($finalSize of $expectedSize bytes). Retry to resume."
+                    )
                 }
                 return finalSize
             } finally {
@@ -246,6 +259,7 @@ class ModelRepository(
     ) {
         val rootPath = destRoot.canonicalFile
         val total = archive.length().coerceAtLeast(1)
+        var processed = 0L
         archive.inputStream().use { fileIn ->
             BufferedInputStream(fileIn).use { buffered ->
                 BZip2CompressorInputStream(buffered, true).use { bzip ->
@@ -270,10 +284,12 @@ class ModelRepository(
                                         val read = tar.read(buffer)
                                         if (read < 0) break
                                         out.write(buffer, 0, read)
+                                        processed += read
+                                        onProgress(processed.coerceAtMost(total), total)
                                     }
                                 }
                             }
-                            onProgress(archive.length(), total)
+                            onProgress(processed.coerceAtMost(total), total)
                         }
                     }
                 }
@@ -331,19 +347,24 @@ class ModelRepository(
             val dest = uniqueFile(dir, safeName)
             val input: InputStream = resolver.openInputStream(uri)
                 ?: throw IllegalStateException("Unable to open selected file")
-            input.use { ins ->
-                FileOutputStream(dest).use { out ->
-                    val buffer = ByteArray(128 * 1024)
-                    var written = 0L
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val read = ins.read(buffer)
-                        if (read < 0) break
-                        out.write(buffer, 0, read)
-                        written += read
-                        onProgress(written, 0)
+            try {
+                input.use { ins ->
+                    FileOutputStream(dest).use { out ->
+                        val buffer = ByteArray(128 * 1024)
+                        var written = 0L
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val read = ins.read(buffer)
+                            if (read < 0) break
+                            out.write(buffer, 0, read)
+                            written += read
+                            onProgress(written, 0)
+                        }
                     }
                 }
+            } catch (t: Throwable) {
+                runCatching { dest.delete() }
+                throw t
             }
             when (kind) {
                 ModelKind.LLM -> settingsRepository.setLlmModelPath(dest.absolutePath)

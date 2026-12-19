@@ -106,37 +106,43 @@ class AudioRecorder {
 
     val isRecording: Boolean get() = recording
 
-    fun start() {
-        if (recording) return
+    /** Opens the microphone synchronously so callers know immediately whether it failed. */
+    fun start(): Boolean {
+        if (recording) return true
         lastError = null
+        val minBuffer = AudioRecord.getMinBufferSize(
+            SAMPLE_RATE,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT
+        ).coerceAtLeast(2048)
+        val recorder = try {
+            AudioRecord(
+                MediaRecorder.AudioSource.MIC,
+                SAMPLE_RATE,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+                minBuffer * 2
+            )
+        } catch (t: Throwable) {
+            lastError = t.message ?: "Unable to open microphone"
+            return false
+        }
+        if (recorder.state != AudioRecord.STATE_INITIALIZED) {
+            runCatching { recorder.release() }
+            lastError = "Microphone unavailable"
+            return false
+        }
+        try {
+            recorder.startRecording()
+        } catch (t: Throwable) {
+            runCatching { recorder.release() }
+            lastError = t.message ?: "Unable to start recording"
+            return false
+        }
         synchronized(lock) { chunks.clear() }
         recording = true
         thread = Thread {
-            val minBuffer = AudioRecord.getMinBufferSize(
-                SAMPLE_RATE,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT
-            ).coerceAtLeast(2048)
-            val recorder = try {
-                AudioRecord(
-                    MediaRecorder.AudioSource.MIC,
-                    SAMPLE_RATE,
-                    AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT,
-                    minBuffer * 2
-                )
-            } catch (t: Throwable) {
-                lastError = t.message ?: "Unable to open microphone"
-                recording = false
-                return@Thread
-            }
             try {
-                if (recorder.state != AudioRecord.STATE_INITIALIZED) {
-                    lastError = "Microphone unavailable"
-                    recording = false
-                    return@Thread
-                }
-                recorder.startRecording()
                 val buffer = ShortArray(minBuffer / 2)
                 while (recording) {
                     val read = recorder.read(buffer, 0, buffer.size)
@@ -158,6 +164,7 @@ class AudioRecorder {
             name = "layla-audio-recorder"
             start()
         }
+        return true
     }
 
     /** Stops recording and returns mono 16 kHz float samples in [-1, 1]. */

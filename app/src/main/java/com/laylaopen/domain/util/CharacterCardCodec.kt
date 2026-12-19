@@ -108,8 +108,11 @@ object CharacterCardCodec {
                                     val transEnd = indexOfByte(png, p, dataStart + length, 0)
                                     if (transEnd > 0) {
                                         p = transEnd + 1
-                                        val text = String(png, p, dataStart + length - p, StandardCharsets.UTF_8)
-                                        decodeCardPayload(text)
+                                        val textEnd = dataStart + length
+                                        if (p >= textEnd) null
+                                        else decodeCardPayload(
+                                            String(png, p, textEnd - p, StandardCharsets.UTF_8)
+                                        )
                                     } else null
                                 } else null
                             } else null

@@ -1,6 +1,7 @@
 package com.laylaopen.data.repository
 
 import android.content.Context
+import androidx.room.withTransaction
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -10,8 +11,10 @@ import android.graphics.Paint
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.net.Uri
+import com.laylaopen.data.local.AppDatabase
 import com.laylaopen.data.local.CharacterDao
 import com.laylaopen.data.local.CharacterEntity
+import com.laylaopen.data.local.MemoryDao
 import com.laylaopen.data.local.MessageDao
 import com.laylaopen.data.local.MessageEntity
 import com.laylaopen.data.local.PersonaDao
@@ -33,9 +36,11 @@ data class ImportOutcome(val id: Long? = null, val error: String? = null)
 
 class CharacterRepository(
     private val context: Context,
+    private val database: AppDatabase,
     private val characterDao: CharacterDao,
     private val sessionDao: SessionDao,
     private val messageDao: MessageDao,
+    private val memoryDao: MemoryDao,
     private val personaDao: PersonaDao,
     private val imageStore: ImageStore
 ) {
@@ -117,8 +122,17 @@ class CharacterRepository(
         }
     }
 
+    /** Deletes a character together with its sessions, messages and memories in one transaction. */
     suspend fun deleteCharacter(id: Long) = withContext(Dispatchers.IO) {
-        characterDao.getById(id)?.let { characterDao.delete(it) }
+        database.withTransaction {
+            val character = characterDao.getById(id) ?: return@withTransaction
+            sessionDao.idsForCharacter(id).forEach { sessionId ->
+                messageDao.deleteForSession(sessionId)
+            }
+            sessionDao.deleteForCharacter(id)
+            memoryDao.deleteForCharacter(id)
+            characterDao.delete(character)
+        }
     }
 
     suspend fun importAvatarFromUri(uri: Uri): String? = imageStore.importAvatar(uri, 512)
@@ -153,15 +167,20 @@ class CharacterRepository(
         }
     }
 
-    suspend fun exportCardJson(character: CharacterEntity): ByteArray = withContext(Dispatchers.IO) {
-        val card = parseCard(character)
+    suspend fun exportCardJson(character: CharacterEntity): ByteArray =
+        exportCardJson(parseCard(character))
+
+    suspend fun exportCardJson(card: CharacterCardV2): ByteArray = withContext(Dispatchers.IO) {
         CharacterCardCodec.encode(card).toByteArray(Charsets.UTF_8)
     }
 
     /** Builds a PNG card: uses the character's avatar when present, else a generated cover. */
     suspend fun exportCardPng(character: CharacterEntity): ByteArray = withContext(Dispatchers.IO) {
-        val card = parseCard(character)
-        val avatarBytes = character.avatarPath?.let { path ->
+        exportCardPng(parseCard(character), character.avatarPath)
+    }
+
+    suspend fun exportCardPng(card: CharacterCardV2, avatarPath: String?): ByteArray = withContext(Dispatchers.IO) {
+        val avatarBytes = avatarPath?.let { path ->
             runCatching { File(path).takeIf { it.isFile }?.readBytes() }.getOrNull()
         }
         val pngBytes = avatarBytes?.takeIf { CharacterCardCodec.isPng(it) } ?: run {

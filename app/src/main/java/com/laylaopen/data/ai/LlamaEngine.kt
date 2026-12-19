@@ -29,14 +29,7 @@ class LlamaEngine(private val appContext: Context) {
     @Volatile
     private var loadedCtx = 0
 
-    init {
-        if (LlamaBridge.ensureLoaded()) {
-            val nativeDir = File(appContext.applicationInfo.nativeLibraryDir).absolutePath
-            runCatching { LlamaBridge.init(nativeDir) }
-        } else {
-            _status.value = EngineStatus.Error(LlamaBridge.loadError ?: "Native library missing")
-        }
-    }
+    private val nativeLibDir: String = File(appContext.applicationInfo.nativeLibraryDir).absolutePath
 
     /** Loads [path] if it is not already the active model. Returns null on success, else an error. */
     suspend fun ensureModel(path: String, contextSize: Int, threads: Int): String? = mutex.withLock {
@@ -47,6 +40,10 @@ class LlamaEngine(private val appContext: Context) {
 
         _status.value = EngineStatus.Loading(file.name)
         val rc = withContext(Dispatchers.Default) {
+            // Load/initialise the native runtime on a background thread so a failed dlopen can
+            // never crash app startup. ggml needs this before it can find its CPU backends.
+            val nativeError = LlamaBridge.ensureInitialized(nativeLibDir)
+            if (nativeError != null) return@withContext -1
             // Unload any previous model before loading the new one.
             if (loadedPath != null) LlamaBridge.unload()
             LlamaBridge.loadModel(path, contextSize, threads)

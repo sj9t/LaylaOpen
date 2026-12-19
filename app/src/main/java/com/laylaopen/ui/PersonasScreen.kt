@@ -173,14 +173,16 @@ fun PersonasScreen(vm: MainViewModel, navController: NavController) {
                         if (!persona.isDefault) {
                             IconButton(onClick = {
                                 scope.launch {
-                                    vm.savePersona(
-                                        id = persona.id,
-                                        name = persona.name,
-                                        description = persona.description,
-                                        avatarPath = persona.avatarPath,
-                                        isDefault = true
-                                    )
-                                    vm.showMessage("${persona.name} is now the default persona")
+                                    runCatching {
+                                        vm.savePersona(
+                                            id = persona.id,
+                                            name = persona.name,
+                                            description = persona.description,
+                                            avatarPath = persona.avatarPath,
+                                            isDefault = true
+                                        )
+                                    }.onSuccess { vm.showMessage("${persona.name} is now the default persona") }
+                                        .onFailure { vm.showMessage("Could not update persona: ${it.message}") }
                                 }
                             }) {
                                 Icon(Icons.Default.Star, contentDescription = "Make default")
@@ -253,8 +255,9 @@ fun PersonasScreen(vm: MainViewModel, navController: NavController) {
                     val id = editId
                     showDialog = false
                     scope.launch {
-                        vm.savePersona(id, name, desc, avatar, makeDefault)
-                        vm.showMessage("Persona saved")
+                        runCatching { vm.savePersona(id, name, desc, avatar, makeDefault) }
+                            .onSuccess { vm.showMessage("Persona saved") }
+                            .onFailure { vm.showMessage("Could not save persona: ${it.message}") }
                     }
                 }) { Text("Save") }
             },
@@ -273,7 +276,10 @@ fun PersonasScreen(vm: MainViewModel, navController: NavController) {
             confirmButton = {
                 TextButton(onClick = {
                     deleteTarget = null
-                    scope.launch { vm.deletePersona(target.id) }
+                    scope.launch {
+                        runCatching { vm.deletePersona(target.id) }
+                            .onFailure { vm.showMessage("Could not delete persona: ${it.message}") }
+                    }
                 }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {
