@@ -31,3 +31,7 @@
 
 # OnnxRuntime
 -keep class ai.onnxruntime.** { *; }
+
+# Sherpa-ONNX JNI classes are looked up by name from native code.
+-keep class com.k2fsa.sherpa.onnx.** { *; }
+-dontwarn com.k2fsa.sherpa.onnx.**

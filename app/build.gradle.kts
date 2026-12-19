@@ -9,6 +9,7 @@ plugins {
 android {
     namespace = "com.laylaopen"
     compileSdk = 35
+    ndkVersion = "27.0.12077973"
 
     defaultConfig {
         applicationId = "com.laylaopen"

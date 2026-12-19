@@ -6,6 +6,7 @@ plugins {
 android {
     namespace = "com.laylaopen.sd"
     compileSdk = 35
+    ndkVersion = "27.0.12077973"
 
     defaultConfig {
         minSdk = 28
@@ -51,7 +52,8 @@ android {
 
     packaging {
         jniLibs {
-            useLegacyPackaging = false
+            // Match the app module: native libraries are extracted for JNI discovery.
+            useLegacyPackaging = true
         }
     }
 }

@@ -13,6 +13,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -40,6 +41,8 @@ data class DownloadProgressState(
     val phase: String = ""
 )
 
+data class ImportedModel(val path: String, val name: String, val sizeBytes: Long)
+
 class ModelRepository(
     private val context: Context,
     private val settingsRepository: SettingsRepository
@@ -61,6 +64,30 @@ class ModelRepository(
     val progress: StateFlow<DownloadProgressState> = _progress.asStateFlow()
 
     fun absolutePath(model: CatalogModel): File = File(modelsRoot, model.targetPath)
+
+    /** User-imported model files (not part of the downloadable catalog). */
+    fun importedModels(): List<ImportedModel> {
+        val dir = File(modelsRoot, "imported")
+        return (dir.listFiles()?.filter { it.isFile } ?: emptyList())
+            .sortedByDescending { it.lastModified() }
+            .map { ImportedModel(it.absolutePath, it.name, it.length()) }
+    }
+
+    /** Deletes an imported file, but only when it really lives inside the app's import folder. */
+    suspend fun deleteImported(path: String) = withContext(Dispatchers.IO) {
+        val root = File(modelsRoot, "imported").canonicalFile
+        val file = File(path).canonicalFile
+        if (!file.path.startsWith(root.path + File.separator)) return@withContext
+        if (!file.delete()) return@withContext
+        val absolute = file.absolutePath
+        val current = settingsRepository.settings.first()
+        when {
+            current.llmModelPath == absolute -> settingsRepository.setLlmModelPath("")
+            current.sdModelPath == absolute -> settingsRepository.setSdModelPath("")
+            current.embeddingModelPath == absolute -> settingsRepository.setEmbedding("", "")
+            current.sttDir == absolute || current.sttDir == file.parent -> settingsRepository.setSttDir("")
+        }
+    }
 
     private fun installedDirectory(model: CatalogModel): File? =
         model.installedDir?.let { File(modelsRoot, it) }

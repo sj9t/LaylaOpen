@@ -213,14 +213,18 @@ class AndroidTtsEngine(context: Context) {
     private val speaking = MutableStateFlow(false)
     val isSpeaking: StateFlow<Boolean> = speaking.asStateFlow()
 
-    private val tts: TextToSpeech = TextToSpeech(context.applicationContext) { status ->
-        if (status == TextToSpeech.SUCCESS) {
-            ready.value = true
-        }
-    }
+    private var tts: TextToSpeech? = null
 
-    init {
-        tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+    /** Binds to the platform TTS engine only when speech is actually requested. */
+    @Synchronized
+    private fun ensureTts(): TextToSpeech? {
+        tts?.let { return it }
+        val engine = runCatching {
+            TextToSpeech(context.applicationContext) { status ->
+                if (status == TextToSpeech.SUCCESS) ready.value = true
+            }
+        }.getOrNull() ?: return null
+        engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {
                 speaking.value = true
             }
@@ -234,28 +238,33 @@ class AndroidTtsEngine(context: Context) {
                 speaking.value = false
             }
         })
+        tts = engine
+        return engine
     }
 
     fun speak(text: String, locale: Locale = Locale.getDefault()) {
         val clean = sanitizeForSpeech(text)
         if (clean.isBlank()) return
-        if (!ready.value) return
+        val engine = ensureTts() ?: return
         runCatching {
-            val result = tts.setLanguage(locale)
+            val result = engine.setLanguage(locale)
             if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
-                tts.language = Locale.US
+                engine.language = Locale.US
             }
-            tts.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "layla-${System.nanoTime()}")
+            engine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "layla-${System.nanoTime()}")
         }
     }
 
     fun stop() {
-        runCatching { tts.stop() }
+        runCatching { tts?.stop() }
         speaking.value = false
     }
 
     fun shutdown() {
-        runCatching { tts.shutdown() }
+        runCatching { tts?.shutdown() }
+        tts = null
+        ready.value = false
+        speaking.value = false
     }
 
     private fun sanitizeForSpeech(text: String): String {

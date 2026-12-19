@@ -70,6 +70,7 @@ fun ModelsScreen(vm: MainViewModel, navController: NavController) {
     val displayStates = remember(states) {
         if (states.isEmpty()) ModelCatalog.models.map { ModelInstallState(it, false, null, 0) } else states
     }
+    val imported = remember(states, settings) { vm.importedModels() }
     val busy = progress.downloading || importBusy
 
     Scaffold(
@@ -173,6 +174,42 @@ fun ModelsScreen(vm: MainViewModel, navController: NavController) {
                         onCancel = { vm.cancelDownload() },
                         onDelete = { vm.deleteModel(state.model.id) }
                     )
+                }
+            }
+
+            if (imported.isNotEmpty()) {
+                item(key = "imported-header") {
+                    Text(
+                        "Imported models",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(top = 12.dp)
+                    )
+                }
+                items(imported, key = { it.path }) { file ->
+                    Card(
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(file.name, style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    ModelCatalog.formatBytes(file.sizeBytes),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            TextButton(
+                                onClick = { vm.deleteImportedModel(file.path) },
+                                enabled = !busy
+                            ) { Text("Delete") }
+                        }
+                    }
                 }
             }
 

@@ -13,6 +13,7 @@
 namespace {
 
 std::mutex g_mutex;
+std::mutex g_cancel_mutex;
 sd_ctx_t * g_ctx = nullptr;
 std::atomic<int> g_progress{0};
 std::atomic<bool> g_cancel_requested{false};
@@ -54,6 +55,38 @@ std::string jstring_to_utf8(JNIEnv * env, jstring jstr) {
     return out;
 }
 
+// NewStringUTF expects Modified UTF-8; convert standard UTF-8 (including surrogate pairs) safely.
+jstring utf8_to_jstring(JNIEnv * env, const std::string & s) {
+    std::vector<jchar> out;
+    out.reserve(s.size());
+    size_t i = 0;
+    const size_t len = s.size();
+    while (i < len) {
+        const unsigned char c = static_cast<unsigned char>(s[i]);
+        uint32_t cp = 0xFFFD;
+        int extra = 0;
+        if (c < 0x80) cp = c;
+        else if ((c & 0xE0) == 0xC0) { cp = c & 0x1F; extra = 1; }
+        else if ((c & 0xF0) == 0xE0) { cp = c & 0x0F; extra = 2; }
+        else if ((c & 0xF8) == 0xF0) { cp = c & 0x07; extra = 3; }
+        ++i;
+        bool ok = true;
+        for (int k = 0; k < extra; ++k) {
+            if (i >= len || (static_cast<unsigned char>(s[i]) & 0xC0) != 0x80) { ok = false; break; }
+            cp = (cp << 6) | (static_cast<unsigned char>(s[i]) & 0x3F);
+            ++i;
+        }
+        if (!ok) cp = 0xFFFD;
+        if (cp <= 0xFFFF) out.push_back(static_cast<jchar>(cp));
+        else {
+            cp -= 0x10000;
+            out.push_back(static_cast<jchar>(0xD800 + (cp >> 10)));
+            out.push_back(static_cast<jchar>(0xDC00 + (cp & 0x3FF)));
+        }
+    }
+    return env->NewString(out.data(), static_cast<jsize>(out.size()));
+}
+
 void progress_callback(const sd_generation_progress_t * progress, void * /*data*/) {
     if (!progress) return;
     if (progress->total > 0) {
@@ -75,6 +108,8 @@ bool set_error_from_sdk(const char * context) {
 }
 
 void free_ctx() {
+    // Serialise destruction against nativeCancel(), which may be called from the UI thread.
+    std::lock_guard<std::mutex> cancel_lock(g_cancel_mutex);
     if (g_ctx) {
         sd_ctx_free(g_ctx);
         g_ctx = nullptr;
@@ -151,6 +186,8 @@ Java_com_laylaopen_sd_SdEngine_nativeProgress(JNIEnv * /*env*/, jobject /*thiz*/
 extern "C" JNIEXPORT void JNICALL
 Java_com_laylaopen_sd_SdEngine_nativeCancel(JNIEnv * /*env*/, jobject /*thiz*/) {
     g_cancel_requested.store(true);
+    // Never take g_mutex here: nativeGenerate holds it for the whole synchronous generation.
+    std::lock_guard<std::mutex> lock(g_cancel_mutex);
     if (g_ctx) {
         sd_cancel_generation(g_ctx, SD_CANCEL_ALL);
     }
@@ -160,7 +197,7 @@ extern "C" JNIEXPORT jstring JNICALL
 Java_com_laylaopen_sd_SdEngine_nativeLastError(JNIEnv * env, jobject /*thiz*/) {
     std::lock_guard<std::mutex> lock(g_mutex);
     std::string out = g_last_error;
-    return env->NewStringUTF(out.c_str());
+    return utf8_to_jstring(env, out);
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL

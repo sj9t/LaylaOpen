@@ -244,6 +244,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         downloadJob?.cancel()
     }
 
+    fun importedModels() = container.modelRepository.importedModels()
+
+    fun deleteImportedModel(path: String) {
+        if (downloadJob?.isActive == true || localImportJob?.isActive == true) {
+            _snackbar.value = "Wait for the current download/import to finish"
+            return
+        }
+        launchSafe {
+            container.modelRepository.deleteImported(path)
+            container.modelRepository.refresh()
+            _snackbar.value = "Imported model deleted"
+        }
+    }
+
     fun deleteModel(modelId: String) {
         val model = ModelCatalog.models.firstOrNull { it.id == modelId } ?: return
         if (downloadJob?.isActive == true || localImportJob?.isActive == true) {
